@@ -123,7 +123,7 @@ def backfill_missing_icons(repo_map: dict) -> bool:
             except Exception:
                 pass
 
-        if not raw_bytes and gh_repo:
+        if not raw_bytes and gh_repo and not INCLUDE_MANUAL:
             owner = gh_repo.split("/", 1)[0]
             cand_urls = [
                 f"https://raw.githubusercontent.com/{gh_repo}/HEAD/fastlane/metadata/android/en-US/images/icon.png",
