@@ -1,0 +1,96 @@
+name: Build F-Droid Index
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  push:
+    branches: ["main"]
+    paths: ["apps.yaml", "fdroid/config.yml", "scripts/build.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fdroid-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install fdroidserver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fdroidserver apksigner python3-yaml python3-requests
+
+      - name: Restore or initialize encrypted keystore (keystore-vault branch)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEYSTORE_PASSPHRASE: ${{ secrets.KEYSTORE_PASSPHRASE }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin keystore-vault >/dev/null 2>&1; then
+            git fetch origin keystore-vault --depth=1
+            git show origin/keystore-vault:keystore.p12.enc > /tmp/keystore.p12.enc
+            openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/keystore.p12.enc -out fdroid/keystore.p12 -pass env:KEYSTORE_PASSPHRASE
+          else
+            keytool -genkeypair -keystore fdroid/keystore.p12 -storetype PKCS12 \
+              -alias fdroid-repo -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$KEYSTORE_PASSPHRASE" -keypass "$KEYSTORE_PASSPHRASE" \
+              -dname "CN=Public F-Droid Repo"
+            TMP_VAULT=$(mktemp -d)
+            openssl enc -e -aes-256-cbc -pbkdf2 -in fdroid/keystore.p12 -out "$TMP_VAULT/keystore.p12.enc" -pass env:KEYSTORE_PASSPHRASE
+            (
+              cd "$TMP_VAULT"
+              git init -b keystore-vault
+              git config user.name "github-actions[bot]"
+              git config user.email "github-actions[bot]@users.noreply.github.com"
+              git add keystore.p12.enc
+              git commit -m "init: encrypted persistent keystore"
+              git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+              git push -u origin keystore-vault
+            )
+          fi
+          echo "FDROID_KEYSTORE_PASS=$KEYSTORE_PASSPHRASE" >> "$GITHUB_ENV"
+
+      - name: Restore APK & metadata cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            fdroid/repo
+            fdroid/metadata
+          key: fdroid-apks-${{ github.run_id }}
+          restore-keys: |
+            fdroid-apks-
+
+      - name: Build F-Droid index & redirect map
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASES_READ_TOKEN: ${{ secrets.RELEASES_READ_TOKEN }}
+          INCLUDE_MANUAL: "0"
+          FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+        run: |
+          chmod 600 fdroid/config.yml
+          if ! git ls-remote --exit-code --heads origin fdroid-index >/dev/null 2>&1; then
+            export FORCE_PUBLISH=1
+          fi
+          python3 scripts/build.py
+
+      - name: Publish index to fdroid-index branch (no APKs)
+        if: hashFiles('.need_publish') != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd index-out
+          git init -b fdroid-index
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: update fdroid index"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin fdroid-index
