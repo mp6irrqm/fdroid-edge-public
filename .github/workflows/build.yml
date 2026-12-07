@@ -32,6 +32,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           KEYSTORE_PASSPHRASE: ${{ secrets.KEYSTORE_PASSPHRASE }}
         run: |
+          if [ -z "$KEYSTORE_PASSPHRASE" ]; then
+            echo "ERROR: KEYSTORE_PASSPHRASE secret is empty" >&2
+            exit 1
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           if git ls-remote --exit-code --heads origin keystore-vault >/dev/null 2>&1; then
