@@ -1,0 +1,12 @@
+# 公开开源应用订阅清单（修改并保存后会自动触发重建，公开仓库 Actions 永久免费）
+# 默认自动跳过预发布版并优先保留 arm64-v8a / 通用包
+
+apps:
+  - repo: NeoApplications/Neo-Store
+  - repo: Droid-ify/client
+  - repo: RikkaApps/Shizuku
+
+  # 可选：自定义文件名匹配正则或图标地址
+  # - repo: owner/app
+  #   regex: "arm64.*\\.apk$"
+  #   icon: "https://example.com/icon.png"
